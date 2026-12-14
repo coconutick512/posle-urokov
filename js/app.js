@@ -211,6 +211,9 @@ function sanitizeActivity(raw) {
   };
 }
 
+const USERS_KEY = "posle-users";
+const SESSION_KEY = "posle-session";
+
 const state = {
   activities: [],
   answers: [null, null, null, null],
@@ -222,6 +225,35 @@ const state = {
   quizOpen: true,
   user: null,
 };
+
+function userKey(login) {
+  return login.toLocaleLowerCase("ru");
+}
+
+function readUsers() {
+  try {
+    const data = JSON.parse(localStorage.getItem(USERS_KEY) || "{}");
+    return data && typeof data === "object" ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeUsers(users) {
+  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+}
+
+function freshProfile(password) {
+  return {
+    password,
+    activities: exampleActivities(),
+    answers: [null, null, null, null],
+    windowStart: "14:30",
+    windowEnd: "21:00",
+    selectedDay: todayIndex(),
+    hint: true,
+  };
+}
 
 function applyRemote(data) {
   const activities = Array.isArray(data.activities)
@@ -244,10 +276,14 @@ function applyRemote(data) {
   document.getElementById("win-end").value = state.windowEnd;
 }
 
-let chain = Promise.resolve();
-
 function save() {
-  const payload = {
+  if (!state.user) return;
+  const users = readUsers();
+  const key = userKey(state.user.login);
+  const prev = users[key];
+  if (!prev) return;
+  users[key] = {
+    password: prev.password,
     activities: state.activities,
     answers: state.answers,
     windowStart: state.windowStart,
@@ -255,21 +291,7 @@ function save() {
     selectedDay: state.selectedDay,
     hint: state.hint,
   };
-  chain = chain.then(async () => {
-    const res = await fetch("/api/state", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (res.status === 401) {
-      showGate();
-      return;
-    }
-    if (!res.ok) throw new Error("save");
-  }).catch(() => {
-    const note = document.getElementById("plan-note");
-    if (note) note.textContent = "Не удалось сохранить.";
-  });
+  writeUsers(users);
 }
 
 function showGate() {
@@ -757,51 +779,46 @@ document.getElementById("gate-form").addEventListener("submit", async (event) =>
     return;
   }
   error.textContent = "";
-  const path = gateMode === "up" ? "/api/register" : "/api/login";
-  const submit = document.getElementById("gate-submit");
-  submit.disabled = true;
-  try {
-    const res = await fetch(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ login, password }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      error.textContent = data.error || "Не вышло.";
+  const users = readUsers();
+  const key = userKey(login);
+  if (gateMode === "up") {
+    if (users[key]) {
+      error.textContent = "Такое имя уже есть.";
       return;
     }
-    document.getElementById("gate-pass").value = "";
-    document.getElementById("gate-pass2").value = "";
-    await openApp();
-  } catch {
-    error.textContent = "Сервер не отвечает. Запусти node server.js";
-  } finally {
-    submit.disabled = false;
+    users[key] = freshProfile(password);
+    users[key].name = login;
+    writeUsers(users);
+  } else {
+    const found = users[key];
+    if (!found || found.password !== password) {
+      error.textContent = "Неверное имя или пароль.";
+      return;
+    }
   }
+  localStorage.setItem(SESSION_KEY, key);
+  document.getElementById("gate-pass").value = "";
+  document.getElementById("gate-pass2").value = "";
+  openApp();
 });
 
-document.getElementById("logout").addEventListener("click", async () => {
-  await fetch("/api/logout", { method: "POST" });
+document.getElementById("logout").addEventListener("click", () => {
+  localStorage.removeItem(SESSION_KEY);
   location.reload();
 });
 
-async function openApp() {
-  const me = await fetch("/api/me");
-  if (!me.ok) {
+function openApp() {
+  const key = localStorage.getItem(SESSION_KEY);
+  const profile = key ? readUsers()[key] : null;
+  if (!profile) {
+    localStorage.removeItem(SESSION_KEY);
     showGate();
     return;
   }
-  const user = await me.json();
-  const st = await fetch("/api/state");
-  if (!st.ok) throw new Error("state");
-  applyRemote(await st.json());
+  applyRemote(profile);
   resetEditor();
-  showApp(user);
+  showApp({ login: profile.name || key });
   render();
 }
 
-openApp().catch(() => {
-  showGate();
-  document.getElementById("gate-error").textContent = "Сервер не отвечает. Запусти node server.js";
-});
+openApp();
