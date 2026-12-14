@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>После уроков — планировщик внеурочной деятельности</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23241c16'/%3E%3Ccircle cx='32' cy='26' r='9' fill='%23ffd56a'/%3E%3Cpath d='M14 46h36' stroke='%23f6efe4' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <div id="gate" class="gate">
+    <form id="gate-form" class="card gate-card" autocomplete="off">
+      <p class="eyebrow">Планировщик внеурочной деятельности</p>
+      <h1>После уроков</h1>
+      <div class="gate-tabs">
+        <button type="button" id="tab-in" aria-pressed="true">Вход</button>
+        <button type="button" id="tab-up" aria-pressed="false">Регистрация</button>
+      </div>
+      <label>Имя
+        <input id="gate-login" maxlength="24" required autocomplete="username" placeholder="Например, надя">
+      </label>
+      <label>Пароль
+        <input id="gate-pass" type="password" minlength="4" maxlength="64" required autocomplete="current-password">
+      </label>
+      <label id="gate-pass2-label" hidden>Ещё раз
+        <input id="gate-pass2" type="password" minlength="4" maxlength="64" autocomplete="new-password">
+      </label>
+      <p id="gate-error" class="error" role="alert"></p>
+      <button class="primary" type="submit" id="gate-submit">Войти</button>
+    </form>
+  </div>
+  <div class="wrap" id="app" hidden>
+    <header class="top">
+      <div class="brand">
+        <p class="eyebrow">Планировщик внеурочной деятельности</p>
+        <h1>После уроков</h1>
+        <p class="lead">Добавляешь кружки и секции, проходишь короткий тест — и день собирается сам. Хорошее настроение ставит занятия раньше и с короткими паузами. Плохое сдвигает их к вечеру и оставляет длинные перерывы.</p>
+      </div>
+      <div class="side">
+        <div class="who">
+          <span id="who-name"></span>
+          <button type="button" id="logout" class="ghost">Выйти</button>
+        </div>
+        <div class="sunbox">
+        <div class="sky" aria-hidden="true">
+          <span class="star s1"></span>
+          <span class="star s2"></span>
+          <span class="star s3"></span>
+          <span class="star s4"></span>
+          <div class="sun"></div>
+        </div>
+        <p id="sun-caption">Настроение пока не известно</p>
+        <p id="sun-score"></p>
+        </div>
+      </div>
+    </header>
+
+    <div id="week" class="week" role="tablist" aria-label="День недели"></div>
+
+    <section class="card quiz-card" aria-labelledby="quiz-title">
+      <div class="card-head">
+        <h2 id="quiz-title">Короткий тест</h2>
+        <p id="quiz-progress" class="eyebrow"></p>
+      </div>
+      <div id="quiz"></div>
+    </section>
+
+    <main class="layout">
+      <section class="card library" aria-labelledby="list-title">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">Библиотека</p>
+            <h2 id="list-title">Занятия</h2>
+          </div>
+        </div>
+        <p class="sub">Новое занятие попадает на выбранный день. На карточке можно отметить остальные. Стрелки меняют порядок в дне.</p>
+        <form id="editor" class="stack" autocomplete="off">
+          <h3 id="editor-title">Новое занятие</h3>
+          <label>Название
+            <input id="title" name="title" maxlength="48" required placeholder="Шахматы, бассейн, гитара">
+          </label>
+          <div class="form-row">
+            <label>Минуты
+              <input id="minutes" name="minutes" type="number" min="20" max="180" step="5" value="45" required>
+            </label>
+            <label>Тип
+              <select id="category" name="category">
+                <option value="study">Учёба</option>
+                <option value="sport">Спорт</option>
+                <option value="art">Творчество</option>
+                <option value="music">Музыка</option>
+                <option value="lang">Языки</option>
+                <option value="other">Другое</option>
+              </select>
+            </label>
+          </div>
+          <p id="form-error" class="error" role="alert"></p>
+          <div class="form-actions">
+            <button type="submit" class="primary" id="save-activity">Добавить</button>
+            <button type="button" class="ghost" id="cancel-edit" hidden>Отмена</button>
+          </div>
+        </form>
+        <p id="hint" class="hint">В списке примеры кружков. Их можно удалить и поставить свои.</p>
+        <ul id="activity-list" class="items"></ul>
+        <div class="list-footer">
+          <button type="button" id="clear-all" class="text-btn">Очистить список</button>
+          <button type="button" id="restore" class="text-btn" hidden>Вернуть примеры</button>
+        </div>
+      </section>
+
+      <section class="card" id="schedule-card" aria-labelledby="schedule-title">
+        <div class="card-head">
+          <div>
+            <p id="schedule-kicker" class="eyebrow"></p>
+            <h2 id="schedule-title">Как пройдёт день</h2>
+          </div>
+        </div>
+        <div class="window">
+          <label>Можно начать с
+            <input id="win-start" type="text" inputmode="numeric" value="14:30" maxlength="5" spellcheck="false" placeholder="14:30">
+          </label>
+          <label>Закончить до
+            <input id="win-end" type="text" inputmode="numeric" value="21:00" maxlength="5" spellcheck="false" placeholder="21:00">
+          </label>
+        </div>
+        <ul id="stats" class="stats"></ul>
+        <p id="plan-note" class="note"></p>
+        <div id="schedule" aria-live="polite"></div>
+      </section>
+    </main>
+  </div>
+  <noscript>Чтобы собрать расписание, нужен JavaScript.</noscript>
+  <script src="js/app.js"></script>
+</body>
+</html>
