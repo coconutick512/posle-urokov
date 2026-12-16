@@ -78,14 +78,26 @@
             <h2 id="list-title">Занятия</h2>
           </div>
         </div>
-        <p class="sub">Новое занятие попадает на выбранный день. На карточке можно отметить остальные. Стрелки меняют порядок в дне.</p>
+        <p class="sub">Новое занятие попадает на выбранный день. Если время закреплено, настроение его не сдвигает.</p>
         <form id="editor" class="stack" autocomplete="off">
           <h3 id="editor-title">Новое занятие</h3>
           <label>Название
             <input id="title" name="title" maxlength="48" required placeholder="Шахматы, бассейн, гитара">
           </label>
+          <label class="check">
+            <input id="fixed" type="checkbox">
+            Время закреплено
+          </label>
+          <div id="fixed-row" class="form-row" hidden>
+            <label>С
+              <input id="fixed-start" type="text" inputmode="numeric" maxlength="5" value="19:00" placeholder="19:00" spellcheck="false">
+            </label>
+            <label>До
+              <input id="fixed-end" type="text" inputmode="numeric" maxlength="5" value="21:00" placeholder="21:00" spellcheck="false">
+            </label>
+          </div>
           <div class="form-row">
-            <label>Минуты
+            <label id="minutes-label">Минуты
               <input id="minutes" name="minutes" type="number" min="20" max="180" step="5" value="45" required>
             </label>
             <label>Тип

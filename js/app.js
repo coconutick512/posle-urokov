@@ -127,6 +127,95 @@ function profileFromScore(score) {
   return { t, breakMin, title, text, score };
 }
 
+function strongerNote(current, next) {
+  const rank = { compressed: 1, clash: 2, overflow: 3 };
+  if (!next) return current;
+  if (!current || (rank[next] || 0) > (rank[current] || 0)) return next;
+  return current;
+}
+
+function mergeBusy(ranges) {
+  const sorted = ranges.slice().sort((a, b) => a.start - b.start || a.end - b.end);
+  const out = [];
+  let clash = false;
+  sorted.forEach((range) => {
+    const last = out[out.length - 1];
+    if (last && range.start < last.end) {
+      clash = true;
+      last.end = Math.max(last.end, range.end);
+    } else {
+      out.push({ start: range.start, end: range.end });
+    }
+  });
+  return { out, clash };
+}
+
+function freeSegments(start, end, busy) {
+  const segments = [];
+  let cursor = start;
+  busy.forEach((block) => {
+    const from = Math.max(block.start, start);
+    const to = Math.min(block.end, end);
+    if (to <= start || from >= end) return;
+    if (from - cursor >= 20) segments.push([cursor, from]);
+    cursor = Math.max(cursor, to);
+  });
+  if (end - cursor >= 20) segments.push([cursor, end]);
+  return segments;
+}
+
+function layoutInSegment(list, segStart, segEnd, wantGap, mood) {
+  const work = list.reduce((sum, activity) => sum + activity.minutes, 0);
+  const gaps = Math.max(0, list.length - 1);
+  let gap = wantGap;
+  let note = null;
+  if (gaps > 0 && work + gap * gaps > segEnd - segStart) {
+    gap = Math.max(0, Math.floor((segEnd - segStart - work) / gaps));
+    note = "compressed";
+  }
+  const total = work + gap * gaps;
+  const late = segEnd - total;
+  let begin = segStart;
+  if (late > segStart) {
+    const raw = segStart + (late - segStart) * (1 - mood);
+    const snap = Math.round(raw / 5) * 5;
+    begin = snap >= segStart && snap <= late ? snap : Math.max(segStart, Math.min(Math.round(raw), late));
+  }
+  const items = [];
+  let cursor = begin;
+  list.forEach((activity, index) => {
+    items.push({ kind: "activity", start: cursor, end: cursor + activity.minutes, activity });
+    cursor += activity.minutes;
+    if (index < list.length - 1 && gap > 0) {
+      items.push({ kind: "break", start: cursor, end: cursor + gap, minutes: gap });
+      cursor += gap;
+    }
+  });
+  return { items, gap, note };
+}
+
+function packSplit(segments, flex, wantGap, towardEnd) {
+  const order = towardEnd ? [...flex].reverse() : flex.slice();
+  const segs = towardEnd ? [...segments].reverse() : segments;
+  const chunks = [];
+  let index = 0;
+  segs.forEach(([from, to]) => {
+    if (index >= order.length || to - from < order[index].minutes) return;
+    const chunk = [];
+    let used = 0;
+    while (index < order.length && used + order[index].minutes <= to - from) {
+      chunk.push(order[index]);
+      used += order[index].minutes;
+      index += 1;
+    }
+    if (towardEnd) chunk.reverse();
+    chunks.push(layoutInSegment(chunk, from, to, wantGap, towardEnd ? 0 : 1));
+  });
+  let left = order.slice(index);
+  if (towardEnd) left = left.reverse();
+  return { chunks, left };
+}
+
 function buildDay(dayActivities, score, windowStart, windowEnd) {
   const startMin = toMinutes(windowStart);
   const endMin = toMinutes(windowEnd);
@@ -138,47 +227,75 @@ function buildDay(dayActivities, score, windowStart, windowEnd) {
     return { ok: false, reason: "empty", profile, startMin, endMin };
   }
 
-  const work = dayActivities.reduce((sum, activity) => sum + activity.minutes, 0);
-  const gaps = Math.max(0, dayActivities.length - 1);
-  let gap = profile.breakMin;
-  let note = null;
-  const room = endMin - startMin - work;
-  if (room < 0) {
-    gap = 0;
-    note = "overflow";
-  } else if (gaps > 0 && gap * gaps > room) {
-    gap = Math.floor(room / gaps);
-    note = "compressed";
-  }
-
-  const total = work + gap * gaps;
-  const late = endMin - total;
-  const raw = startMin + (late - startMin) * (1 - profile.t);
-  let begin = Math.round(raw);
-  if (late >= startMin) {
-    const snap = Math.round(raw / 5) * 5;
-    if (snap >= startMin && snap <= late) begin = snap;
-    else begin = Math.max(startMin, Math.min(Math.round(raw), late));
-  } else {
-    begin = startMin;
-    note = "overflow";
-  }
-
-  const items = [];
-  let cursor = begin;
-  dayActivities.forEach((activity, index) => {
-    items.push({
-      kind: "activity",
-      start: cursor,
-      end: cursor + activity.minutes,
-      activity,
-    });
-    cursor += activity.minutes;
-    if (index < dayActivities.length - 1 && gap > 0) {
-      items.push({ kind: "break", start: cursor, end: cursor + gap, minutes: gap });
-      cursor += gap;
+  const flex = [];
+  const pinned = [];
+  dayActivities.forEach((activity) => {
+    if (activity.fixed && validTime(activity.start)) {
+      const start = toMinutes(activity.start);
+      pinned.push({ start, end: start + activity.minutes, activity });
+    } else {
+      flex.push(activity);
     }
   });
+  pinned.sort((a, b) => a.start - b.start);
+  const merged = mergeBusy(pinned);
+  const segments = freeSegments(startMin, endMin, merged.out);
+  let note = merged.clash ? "clash" : null;
+  let gap = 0;
+  const items = pinned.map((range) => ({
+    kind: "activity",
+    start: range.start,
+    end: range.end,
+    activity: range.activity,
+  }));
+
+  if (flex.length) {
+    const work = flex.reduce((sum, activity) => sum + activity.minutes, 0);
+    const candidates = segments
+      .filter(([from, to]) => to - from >= work)
+      .sort((left, right) => {
+        const anchor = startMin + (endMin - startMin) * (1 - profile.t);
+        const leftMid = (left[0] + left[1]) / 2;
+        const rightMid = (right[0] + right[1]) / 2;
+        return Math.abs(leftMid - anchor) - Math.abs(rightMid - anchor);
+      });
+    if (candidates.length) {
+      const laid = layoutInSegment(flex, candidates[0][0], candidates[0][1], profile.breakMin, profile.t);
+      items.push(...laid.items);
+      gap = laid.gap;
+      note = strongerNote(note, laid.note);
+    } else {
+      const split = packSplit(segments, flex, profile.breakMin, profile.t < 0.5);
+      split.chunks.forEach((chunk) => {
+        items.push(...chunk.items);
+        gap = chunk.gap;
+        note = strongerNote(note, chunk.note);
+      });
+      if (split.left.length) {
+        note = "overflow";
+        let cursor = items.reduce((max, item) => Math.max(max, item.end), endMin);
+        split.left.forEach((activity) => {
+          items.push({ kind: "activity", start: cursor, end: cursor + activity.minutes, activity });
+          cursor += activity.minutes;
+        });
+      }
+    }
+  }
+
+  const begins = items.filter((item) => item.kind === "activity").map((item) => item.start);
+  const finishes = items.filter((item) => item.kind === "activity").map((item) => item.end);
+  const begin = Math.min(...begins);
+  const finish = Math.max(...finishes);
+  const viewStart = Math.min(startMin, begin);
+  const viewEnd = Math.max(endMin, finish);
+  const holes = [];
+  const busy = items.slice().sort((a, b) => a.start - b.start);
+  let cursor = viewStart;
+  busy.forEach((item) => {
+    if (item.start - cursor >= 25) holes.push({ start: cursor, end: item.start });
+    cursor = Math.max(cursor, item.end);
+  });
+  if (viewEnd - cursor >= 25) holes.push({ start: cursor, end: viewEnd });
 
   return {
     ok: true,
@@ -187,7 +304,10 @@ function buildDay(dayActivities, score, windowStart, windowEnd) {
     startMin,
     endMin,
     begin,
-    finish: cursor,
+    finish,
+    viewStart,
+    viewEnd,
+    holes,
     gap,
     note,
   };
@@ -202,12 +322,15 @@ function sanitizeActivity(raw) {
   const days = Array.isArray(raw.days)
     ? [...new Set(raw.days.map(Number).filter((day) => day >= 0 && day <= 6))].sort((a, b) => a - b)
     : [];
+  const fixed = raw.fixed === true && validTime(raw.start);
   return {
     id: typeof raw.id === "string" && raw.id ? raw.id : uid(),
     title,
     minutes,
     category,
     days,
+    fixed,
+    start: fixed ? raw.start : null,
   };
 }
 
@@ -328,6 +451,8 @@ function resetEditor() {
   document.getElementById("save-activity").textContent = "Добавить";
   document.getElementById("cancel-edit").hidden = true;
   document.getElementById("form-error").textContent = "";
+  document.getElementById("fixed").checked = false;
+  syncFixedFields();
 }
 
 function renderWeek() {
@@ -413,7 +538,7 @@ function renderActivities() {
         <span class="swatch" style="--c:${category.color}"></span>
         <div>
           <span class="item-title">${esc(activity.title)}</span>
-          <span class="meta">${activity.minutes} мин · ${esc(category.label)}${on ? " · в этот день" : ""}</span>
+          <span class="meta">${activity.fixed ? `${activity.start}–${formatClock(toMinutes(activity.start) + activity.minutes)} · закреплено` : `${activity.minutes} мин`} · ${esc(category.label)}${on ? " · в этот день" : ""}</span>
         </div>
         <div class="item-actions">
           <div class="icon-row">
@@ -493,39 +618,34 @@ function renderSchedule() {
     return;
   }
 
-  const displayEnd = Math.max(plan.endMin, plan.finish);
-  const height = (displayEnd - plan.startMin) * PX + PAD * 2;
+  const origin = plan.viewStart;
+  const displayEnd = plan.viewEnd;
+  const height = (displayEnd - origin) * PX + PAD * 2;
   const marks = [];
-  const firstMark = Math.ceil(plan.startMin / 30) * 30;
+  const firstMark = Math.ceil(origin / 30) * 30;
   for (let minute = firstMark; minute <= displayEnd; minute += 30) {
-    const top = PAD + (minute - plan.startMin) * PX;
+    const top = PAD + (minute - origin) * PX;
     marks.push(`<span class="mark" style="top:${top}px"></span>`);
   }
   const labels = [];
-  const labelStart = plan.startMin % 30 === 0 ? plan.startMin : firstMark;
+  const labelStart = origin % 30 === 0 ? origin : firstMark;
   for (let minute = labelStart; minute <= displayEnd; minute += 30) {
-    if (minute < plan.startMin) continue;
-    const top = PAD + (minute - plan.startMin) * PX;
+    if (minute < origin) continue;
+    const top = PAD + (minute - origin) * PX;
     labels.push(`<span style="top:${top}px">${formatClock(minute)}</span>`);
   }
-  if (plan.startMin % 30 !== 0) {
-    labels.unshift(`<span style="top:${PAD}px">${formatClock(plan.startMin)}</span>`);
+  if (origin % 30 !== 0) {
+    labels.unshift(`<span style="top:${PAD}px">${formatClock(origin)}</span>`);
   }
 
-  const free = [];
-  if (plan.begin - plan.startMin >= 25) {
-    const top = PAD;
-    const blockHeight = (plan.begin - plan.startMin) * PX;
-    free.push(`<div class="free" style="top:${top}px;height:${blockHeight}px">свободно до ${formatClock(plan.begin)}</div>`);
-  }
-  if (plan.endMin - plan.finish >= 25) {
-    const top = PAD + (plan.finish - plan.startMin) * PX;
-    const blockHeight = (plan.endMin - plan.finish) * PX;
-    free.push(`<div class="free" style="top:${top}px;height:${blockHeight}px">свободно до ${formatClock(plan.endMin)}</div>`);
-  }
+  const free = plan.holes.map((hole) => {
+    const top = PAD + (hole.start - origin) * PX;
+    const blockHeight = (hole.end - hole.start) * PX;
+    return `<div class="free" style="top:${top}px;height:${blockHeight}px">свободно до ${formatClock(hole.end)}</div>`;
+  });
 
   const blocks = plan.items.map((item) => {
-    const top = PAD + (item.start - plan.startMin) * PX;
+    const top = PAD + (item.start - origin) * PX;
     const blockHeight = Math.max(8, (item.end - item.start) * PX - 4);
     if (item.kind === "break") {
       const pill = blockHeight < 22 ? " pill" : "";
@@ -534,10 +654,12 @@ function renderSchedule() {
     }
     const category = categoryById(item.activity.category);
     const compact = blockHeight < 36 ? " tiny" : blockHeight < 58 ? " compact" : "";
-    return `<div class="block activity${compact}" style="top:${top}px;height:${blockHeight}px;--c:${category.color}" role="listitem">
+    const locked = item.activity.fixed ? " locked" : "";
+    const extra = item.activity.fixed ? " · закреплено" : "";
+    return `<div class="block activity${compact}${locked}" style="top:${top}px;height:${blockHeight}px;--c:${category.color}" role="listitem">
       <span class="when">${formatClock(item.start)}–${formatClock(item.end)}</span>
       <strong>${esc(item.activity.title)}</strong>
-      <em class="kind">${esc(category.label)} · ${item.activity.minutes} мин</em>
+      <em class="kind">${esc(category.label)} · ${item.activity.minutes} мин${extra}</em>
     </div>`;
   }).join("");
 
@@ -545,8 +667,8 @@ function renderSchedule() {
   if (state.selectedDay === todayIndex()) {
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes();
-    if (nowMin >= plan.startMin && nowMin <= displayEnd) {
-      const top = PAD + (nowMin - plan.startMin) * PX;
+    if (nowMin >= origin && nowMin <= displayEnd) {
+      const top = PAD + (nowMin - origin) * PX;
       nowLine = `<div class="now" style="top:${top}px"><i>сейчас ${formatClock(nowMin)}</i></div>`;
     }
   }
@@ -554,8 +676,10 @@ function renderSchedule() {
   let warning = "";
   if (plan.note === "overflow") {
     warning = `<div class="warn">Даже без пауз день длиннее окна. Сдвинь «закончить до» позже или сократи занятия.</div>`;
+  } else if (plan.note === "clash") {
+    warning = `<div class="warn">Закреплённые занятия наезжают друг на друга. Каждое остаётся на своём времени.</div>`;
   } else if (plan.note === "compressed") {
-    warning = `<div class="warn">Паузы короче, чем просит настроение: иначе занятия не укладываются до конца окна.</div>`;
+    warning = `<div class="warn">Паузы короче, чем просит настроение: иначе занятия не укладываются рядом с закреплёнными.</div>`;
   }
 
   schedule.innerHTML = `${warning}
@@ -579,6 +703,12 @@ function startEdit(id) {
   document.getElementById("title").value = activity.title;
   document.getElementById("minutes").value = String(activity.minutes);
   document.getElementById("category").value = activity.category;
+  document.getElementById("fixed").checked = activity.fixed === true;
+  if (activity.fixed && activity.start) {
+    document.getElementById("fixed-start").value = activity.start;
+    document.getElementById("fixed-end").value = formatClock(toMinutes(activity.start) + activity.minutes);
+  }
+  syncFixedFields();
   document.getElementById("editor-title").textContent = "Изменить занятие";
   document.getElementById("save-activity").textContent = "Сохранить";
   document.getElementById("cancel-edit").hidden = false;
@@ -672,12 +802,23 @@ document.getElementById("activity-list").addEventListener("click", (event) => {
 document.getElementById("editor").addEventListener("submit", (event) => {
   event.preventDefault();
   const title = document.getElementById("title").value.trim();
-  const minutes = Number(document.getElementById("minutes").value);
   const category = document.getElementById("category").value;
   const error = document.getElementById("form-error");
+  const fixed = document.getElementById("fixed").checked;
+  let minutes = Number(document.getElementById("minutes").value);
+  let start = null;
   if (!title) {
     error.textContent = "Напиши название.";
     return;
+  }
+  if (fixed) {
+    start = document.getElementById("fixed-start").value.trim();
+    const end = document.getElementById("fixed-end").value.trim();
+    if (!validTime(start) || !validTime(end) || toMinutes(end) <= toMinutes(start)) {
+      error.textContent = "Поставь конец позже начала, например 19:00 и 21:00.";
+      return;
+    }
+    minutes = toMinutes(end) - toMinutes(start);
   }
   if (!Number.isFinite(minutes) || minutes < 20 || minutes > 180) {
     error.textContent = "Длительность от 20 до 180 минут.";
@@ -690,6 +831,8 @@ document.getElementById("editor").addEventListener("submit", (event) => {
       activity.title = title.slice(0, 48);
       activity.minutes = Math.round(minutes);
       activity.category = categoryById(category).id;
+      activity.fixed = fixed;
+      activity.start = fixed ? start : null;
     }
   } else {
     state.activities.push({
@@ -698,12 +841,23 @@ document.getElementById("editor").addEventListener("submit", (event) => {
       minutes: Math.round(minutes),
       category: categoryById(category).id,
       days: [state.selectedDay],
+      fixed,
+      start: fixed ? start : null,
     });
   }
   state.hint = false;
   resetEditor();
   commit();
 });
+
+function syncFixedFields() {
+  const on = document.getElementById("fixed").checked;
+  document.getElementById("fixed-row").hidden = !on;
+  document.getElementById("minutes-label").hidden = on;
+  document.getElementById("minutes").required = !on;
+}
+
+document.getElementById("fixed").addEventListener("change", syncFixedFields);
 
 document.getElementById("cancel-edit").addEventListener("click", () => {
   resetEditor();

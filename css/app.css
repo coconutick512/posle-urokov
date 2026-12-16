@@ -303,6 +303,21 @@ input, select {
   gap: 8px;
 }
 
+.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.check input { width: auto; }
+
+#fixed-row { grid-template-columns: 1fr 1fr; }
+
+#fixed-row[hidden] { display: none !important; }
+
+.form-row:has(#minutes-label[hidden]) { grid-template-columns: 1fr; }
+
 .form-actions { display: flex; gap: 8px; }
 
 .primary, .ghost {
@@ -634,6 +649,10 @@ input, select {
   bottom: 0;
   width: 6px;
   background: var(--c);
+}
+
+.block.activity.locked {
+  background: #fff4df;
 }
 
 .when, .kind {
